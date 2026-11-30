@@ -32,12 +32,32 @@ export async function parsePdfFile(file, onProgress) {
       
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
-      
-      const pageText = textContent.items
-        .map(item => item.str)
-        .join(' ')
-        .replace(/\s+/g, ' ');
 
+      // Reconstruct lines using Y-coordinate changes and hasEOL flags
+      const lines = [];
+      let currentLine = '';
+      let lastY = null;
+
+      for (const item of textContent.items) {
+        const str = item.str || '';
+        const y = item.transform ? item.transform[5] : null;
+        const yChanged = lastY !== null && y !== null && Math.abs(y - lastY) > 4;
+
+        if (yChanged && currentLine.trim()) {
+          lines.push(currentLine.trim());
+          currentLine = '';
+        }
+
+        currentLine += (currentLine && str && !currentLine.endsWith(' ') && !str.startsWith(' ') ? ' ' : '') + str;
+        if (item.hasEOL && currentLine.trim()) {
+          lines.push(currentLine.trim());
+          currentLine = '';
+        }
+        if (y !== null) lastY = y;
+      }
+      if (currentLine.trim()) lines.push(currentLine.trim());
+
+      const pageText = lines.join('\n');
       fullText += `\n[Page ${pageNum}]\n${pageText}\n`;
     }
 
@@ -116,29 +136,45 @@ export async function parsePptxFile(file, onProgress) {
 }
 
 /**
- * Extracts plain text nodes <a:t> from a PowerPoint slide XML string.
+ * Extracts structured paragraph lines <a:p> -> <a:t> from a PowerPoint slide XML string.
  */
 function extractTextFromSlideXml(xmlText) {
   try {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
-    
-    // Find all <a:t> elements
-    const textNodes = xmlDoc.getElementsByTagName('a:t');
-    const textArray = [];
-    
-    for (let i = 0; i < textNodes.length; i++) {
-      const val = textNodes[i].textContent;
-      if (val && val.trim()) {
-        textArray.push(val.trim());
+
+    // Group text by paragraph (<a:p>) so titles and bullet points stay on separate lines
+    const paragraphs = xmlDoc.getElementsByTagName('a:p');
+    const lines = [];
+
+    for (let i = 0; i < paragraphs.length; i++) {
+      const tNodes = paragraphs[i].getElementsByTagName('a:t');
+      const parts = [];
+      for (let j = 0; j < tNodes.length; j++) {
+        const val = tNodes[j].textContent;
+        if (val) parts.push(val);
+      }
+      const lineText = parts.join('').replace(/\s+/g, ' ').trim();
+      if (lineText) {
+        lines.push(lineText);
       }
     }
-    
-    return textArray.join(' ');
+
+    if (lines.length > 0) {
+      return lines.join('\n');
+    }
+
+    // Fallback to flat <a:t> if no <a:p> found
+    const textNodes = xmlDoc.getElementsByTagName('a:t');
+    const textArray = [];
+    for (let i = 0; i < textNodes.length; i++) {
+      const val = textNodes[i].textContent;
+      if (val && val.trim()) textArray.push(val.trim());
+    }
+    return textArray.join('\n');
   } catch {
-    // Fallback regex if DOMParser fails
     const matches = xmlText.match(/<a:t[^>]*>(.*?)<\/a:t>/gi) || [];
-    return matches.map(m => m.replace(/<\/?[^>]+(>|$)/g, "")).join(' ');
+    return matches.map(m => m.replace(/<\/?[^>]+(>|$)/g, '')).join('\n');
   }
 }
 

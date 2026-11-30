@@ -604,6 +604,9 @@ function buildClozeCandidate(sentence) {
   // Prefer acronyms (TCP, HTTP, SQL, ACID), capitalized technical terms, or numbers with units
   const candidates = [];
   const words = sentence.split(/\s+/);
+  if (words.length < 7) {
+    return { clozeTerm: null, clozeSentence: null };
+  }
   const stopWords = new Set(['The', 'This', 'That', 'These', 'Those', 'When', 'Where', 'Which', 'While', 'With', 'From', 'Into', 'Each', 'Such', 'Most', 'Some', 'Many', 'All', 'Both', 'Only']);
 
   words.forEach((w, idx) => {
@@ -640,22 +643,28 @@ function buildClozeCandidate(sentence) {
  */
 function extractKeyTermsPool(facts, documentText) {
   const terms = new Set();
+  const cleanDoc = documentText
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l && !isAcademicMetadataNoise(l))
+    .join('\n');
+  const sanitized = sanitizeStudyText(cleanDoc);
 
   facts.forEach(f => {
-    if (f.subject && f.subject.length >= 2 && f.subject.length <= 40) terms.add(f.subject);
-    if (f.clozeTerm) terms.add(f.clozeTerm);
+    if (f.subject && f.subject.length >= 2 && f.subject.length <= 40 && !/\n/.test(f.subject)) terms.add(f.subject);
+    if (f.clozeTerm && !/\n/.test(f.clozeTerm)) terms.add(f.clozeTerm);
   });
 
-  const acronymMatches = documentText.match(/\b[A-Z]{2,8}\b/g) || [];
+  const acronymMatches = sanitized.match(/\b[A-Z]{2,8}\b/g) || [];
   acronymMatches.forEach(a => {
-    if (!['PDF', 'PPT', 'PPTX', 'PAGE', 'SLIDE', 'TITLE'].includes(a)) {
+    if (!['PDF', 'PPT', 'PPTX', 'PAGE', 'SLIDE', 'TITLE', 'CSE', 'PROF'].includes(a)) {
       terms.add(a);
     }
   });
 
-  const capPhraseMatches = documentText.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\b/g) || [];
+  const capPhraseMatches = sanitized.match(/\b[A-Z][a-z]+(?: [A-Z][a-z]+){0,2}\b/g) || [];
   capPhraseMatches.slice(0, 60).forEach(p => {
-    if (p.length >= 4 && p.length <= 36 && !/^(Page|Slide|Title|Unit|Chapter|Section)\b/i.test(p)) {
+    if (p.length >= 4 && p.length <= 36 && !/\n/.test(p) && !isAcademicMetadataNoise(p) && !/^(Page|Slide|Title|Unit|Chapter|Section)\b/i.test(p)) {
       terms.add(p);
     }
   });
@@ -691,6 +700,18 @@ function buildPlausibleFalseStatements(fact, allFacts) {
     [/\basynchronous\b/i, 'synchronous'],
     [/\bstateless\b/i, 'stateful'],
     [/\bstateful\b/i, 'stateless'],
+    [/\bimplicit\b/i, 'explicit'],
+    [/\bexplicit\b/i, 'implicit'],
+    [/\bsingle\b/i, 'multiple'],
+    [/\bmultiple\b/i, 'single'],
+    [/\bbefore\b/i, 'after'],
+    [/\bafter\b/i, 'before'],
+    [/\bcommit\b/i, 'rollback'],
+    [/\brollback\b/i, 'commit'],
+    [/\bstatic\b/i, 'dynamic'],
+    [/\bdynamic\b/i, 'static'],
+    [/\blocal\b/i, 'global'],
+    [/\bglobal\b/i, 'local'],
     [/\bclient\b/i, 'kernel'],
     [/\bprimary\b/i, 'deprecated'],
     [/\bis\b/, 'is never'],
@@ -737,7 +758,7 @@ function sanitizeStudyText(text) {
     .replace(/\b(?:Prof\.|Asst\.?\s*Prof\.|Dr\.)\s+[A-Z][a-zA-Z.\s]{2,40}/g, ' ')
     .replace(/\([^)]*Department[^)]*\)/gi, ' ')
     .replace(/\b(?:Computer Engineering Department|CSE Department|IT Department|Darshan University)\b/gi, ' ')
-    .replace(/\s{2,}/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
 
@@ -774,29 +795,41 @@ function parsePptSlideChunks(documentText, docTitle) {
   const chunks = [];
   let currentSlideRef = docTitle || 'Overview';
   let currentTopicName = docTitle || 'Core Concept';
+  let needsSlideTitle = false;
   let currentLines = [];
 
   for (const line of lines) {
     if (line.startsWith('[') && line.endsWith(']')) {
       if (currentLines.length > 0) {
-        chunks.push({ slideRef: currentSlideRef, topicName: currentTopicName, text: currentLines.join(' '), lines: [...currentLines] });
+        chunks.push({ slideRef: currentSlideRef, topicName: currentTopicName, text: currentLines.join('\n'), lines: [...currentLines] });
         currentLines = [];
       }
       const rawHeading = line.replace(/^\[|\]$/g, '').trim();
       const cleanedHeading = rawHeading.replace(/^(Slide|Page)\s*\d+:?\s*/i, '').trim();
-      currentSlideRef = cleanedHeading || docTitle;
-      currentTopicName = cleanedHeading || docTitle;
+      currentSlideRef = cleanedHeading || rawHeading;
+      if (cleanedHeading) {
+        currentTopicName = cleanedHeading;
+        needsSlideTitle = false;
+      } else {
+        currentTopicName = docTitle || 'Core Concept';
+        needsSlideTitle = true;
+      }
+    } else if (needsSlideTitle && line.length >= 4 && line.length <= 60 && !/[.?!]$/.test(line)) {
+      currentTopicName = line.replace(/^#+\s*|:$/g, '').trim();
+      needsSlideTitle = false;
+      currentLines.push(line);
     } else if (line.endsWith(':') || line.startsWith('#')) {
       const heading = line.replace(/^#+\s*|:$/g, '').trim();
       if (heading.length > 3 && heading.length < 55) currentTopicName = heading;
       currentLines.push(line);
     } else {
+      needsSlideTitle = false;
       currentLines.push(line);
     }
   }
 
   if (currentLines.length > 0) {
-    chunks.push({ slideRef: currentSlideRef, topicName: currentTopicName, text: currentLines.join(' '), lines: currentLines });
+    chunks.push({ slideRef: currentSlideRef, topicName: currentTopicName, text: currentLines.join('\n'), lines: currentLines });
   }
 
   return chunks.filter(c => c.text.length > 20);
