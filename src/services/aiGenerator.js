@@ -719,12 +719,34 @@ function buildPlausibleFalseStatements(fact, allFacts) {
   return falses.slice(0, 3);
 }
 
+function isAcademicMetadataNoise(str) {
+  if (!str) return true;
+  if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(str)) return true;
+  if (/\+?\d{2}[\s-]?\d{4,5}[\s-]?\d{4,5}/.test(str)) return true;
+  if (/#?\b\d{4}[A-Z]{2,4}\d{2,4}\b/.test(str)) return true;
+  if (/\b(Prof\.|Asst\.?\s*Prof\.|Dr\.|Department of|Engineering Department|CSE Department|Darshan University|Prepared by|Presented by|Thank You)\b/i.test(str)) return true;
+  if (/^(Unit|Chapter|Module|Lecture|Part)\s*[-–:]?\s*\d+\b/i.test(str) && str.split(/\s+/).length <= 10 && !str.includes(':')) return true;
+  return false;
+}
+
+function sanitizeStudyText(text) {
+  return (text || '')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, ' ')
+    .replace(/\+\d{1,3}\s*[-–]?\s*\d{4,5}\s*[-–]?\s*\d{4,5}/g, ' ')
+    .replace(/#?\b\d{4}[A-Z]{2,4}\d{2,4}\b/g, ' ')
+    .replace(/\b(?:Prof\.|Asst\.?\s*Prof\.|Dr\.)\s+[A-Z][a-zA-Z.\s]{2,40}/g, ' ')
+    .replace(/\([^)]*Department[^)]*\)/gi, ' ')
+    .replace(/\b(?:Computer Engineering Department|CSE Department|IT Department|Darshan University)\b/gi, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function splitIntoSentences(text) {
-  return text
+  return sanitizeStudyText(text)
     .replace(/([•●▪◦‣]|\s-\s)/g, '. ')
     .split(/(?<=[.!?])\s+|\n+/)
     .map(s => s.replace(/^[\s•●▪◦‣\-*]+/, '').trim())
-    .filter(s => s.length > 20);
+    .filter(s => s.length > 25 && !isAcademicMetadataNoise(s));
 }
 
 function extractAllCleanSentences(text) {
@@ -745,7 +767,10 @@ function capitalizeFirst(str) {
 }
 
 function parsePptSlideChunks(documentText, docTitle) {
-  const lines = documentText.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = documentText
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l && !isAcademicMetadataNoise(l));
   const chunks = [];
   let currentSlideRef = docTitle || 'Overview';
   let currentTopicName = docTitle || 'Core Concept';
@@ -778,7 +803,10 @@ function parsePptSlideChunks(documentText, docTitle) {
 }
 
 function extractDynamicTopicsFromPpt(text, docTitle) {
-  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = text
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l && !isAcademicMetadataNoise(l));
   const topicsSet = new Set();
 
   lines.forEach(line => {
