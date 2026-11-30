@@ -898,3 +898,186 @@ export function generateFlashcards(documentText, docTitle) {
 
   return flashcards.slice(0, 15);
 }
+
+/**
+ * Answers a user's study/concept question accurately using Cloud AI (Gemini/OpenAI/Pollinations)
+ * or the local Semantic Document Q&A Engine grounded in the uploaded PPT/PDF.
+ */
+export async function answerStudyQuestion({
+  question,
+  documentText = '',
+  docTitle = '',
+  apiKey = '',
+  openAiApiKey = '',
+  aiProvider = 'gemini',
+  deepModel = 'gemini-1.5-flash'
+}) {
+  const hasDoc = documentText && documentText.trim().length > 20;
+  const cleanedDoc = hasDoc ? sanitizeStudyText(documentText).slice(0, 14000) : '';
+  const systemInstruction = hasDoc
+    ? `You are an expert University Professor & Study Tutor. Answer the student's question accurately, concisely, and clearly based primarily on the provided study material ("${docTitle}"). Cite the relevant concept/section when helpful. If the answer isn't explicitly in the slides, answer accurately using standard computer science / academic knowledge and note that.`
+    : `You are an expert University Professor & Study Tutor. Answer the student's question accurately, concisely, and clearly.`;
+
+  const userPrompt = hasDoc
+    ? `Study Material (${docTitle}):\n${cleanedDoc}\n\nStudent Question: ${question}`
+    : `Student Question: ${question}`;
+
+  // 1. OpenAI API Key
+  if (aiProvider === 'openai' && openAiApiKey && openAiApiKey.trim().length > 10) {
+    try {
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openAiApiKey.trim()}` },
+        body: JSON.stringify({
+          model: deepModel || 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: userPrompt }
+          ],
+          temperature: 0.3
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const ans = data.choices?.[0]?.message?.content?.trim();
+        if (ans) return { answer: ans, source: `OpenAI (${deepModel || 'gpt-4o-mini'})` };
+      }
+    } catch (e) {
+      console.warn('OpenAI chat failed:', e);
+    }
+  }
+
+  // 2. Gemini API Key
+  if (apiKey && apiKey.trim().length > 10) {
+    try {
+      const model = deepModel && deepModel.startsWith('gemini') ? deepModel : 'gemini-1.5-flash';
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: systemInstruction }, { text: userPrompt }] }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 2048 }
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const ans = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (ans) return { answer: ans, source: `Google Gemini (${model})` };
+      }
+    } catch (e) {
+      console.warn('Gemini chat failed:', e);
+    }
+  }
+
+  // 3. Free Public AI Endpoint
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const resp = await fetch('https://text.pollinations.ai/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt }
+        ],
+        model: 'openai',
+        seed: Math.floor(Math.random() * 10000)
+      })
+    });
+    clearTimeout(timeoutId);
+    if (resp.ok) {
+      const ans = (await resp.text()).trim();
+      if (ans && ans.length > 10 && !ans.startsWith('<!DOCTYPE')) {
+        return { answer: ans, source: 'Generative AI' };
+      }
+    }
+  } catch (e) {
+    console.warn('Public AI chat fallback triggered:', e);
+  }
+
+  // 4. Local Semantic Document Q&A Engine
+  return answerQuestionLocally(question, documentText, docTitle);
+}
+
+function answerQuestionLocally(question, documentText, docTitle) {
+  if (!documentText || documentText.trim().length < 20) {
+    return {
+      answer: 'Please upload a PDF/PPTX document or select a sample deck first so I can answer questions directly from your study material (or add a Gemini/OpenAI API key for open-ended chat).',
+      source: 'Local Study Assistant'
+    };
+  }
+
+  const topics = extractDynamicTopicsFromPpt(documentText, docTitle);
+  const facts = extractStructuredFacts(documentText, docTitle, topics);
+  const qLower = question.toLowerCase();
+
+  // Handle summary / overview / topic list requests
+  if (/\b(summar|overview|topics|outline|what is this about|key points)\b/i.test(qLower)) {
+    const topDefs = facts.filter(f => f.type === 'definition').slice(0, 5);
+    const bullets = topDefs.length > 0
+      ? topDefs.map(f => `• **${f.subject}**: ${f.predicate}`).join('\n')
+      : extractAllCleanSentences(documentText).slice(0, 5).map(s => `• ${s}`).join('\n');
+
+    return {
+      answer: `**Summary of ${docTitle || 'your document'}**\n**Key Topics:** ${topics.join(', ')}\n\n**Core Concepts:**\n${bullets}`,
+      source: 'Document Knowledge Extractor'
+    };
+  }
+
+  // Score sentences and facts against user query keywords
+  const stopWords = new Set(['what', 'is', 'are', 'the', 'a', 'an', 'in', 'of', 'for', 'to', 'and', 'or', 'how', 'why', 'when', 'where', 'explain', 'define', 'describe', 'tell', 'me', 'about', 'difference', 'between', 'does', 'do', 'can', 'with', 'from', 'on', 'which']);
+  const keywords = qLower
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 2 && !stopWords.has(w));
+
+  const candidates = [];
+  const seen = new Set();
+
+  const scoreText = (text, bonus = 0) => {
+    const tLower = text.toLowerCase();
+    let score = bonus;
+    keywords.forEach(kw => {
+      if (tLower.includes(kw)) score += kw.length >= 4 ? 3 : 2;
+      // Exact whole-word bonus
+      if (new RegExp(`\\b${kw}\\b`, 'i').test(text)) score += 2;
+    });
+    return score;
+  };
+
+  facts.forEach(f => {
+    if (seen.has(f.raw)) return;
+    seen.add(f.raw);
+    const subjBonus = f.subject && keywords.some(kw => f.subject.toLowerCase().includes(kw)) ? 5 : 0;
+    const score = scoreText(f.raw, subjBonus + (f.type === 'definition' ? 1 : 0));
+    if (score > 0) candidates.push({ text: f.raw, topic: f.topic, score });
+  });
+
+  extractAllCleanSentences(documentText).forEach(s => {
+    if (seen.has(s)) return;
+    seen.add(s);
+    const score = scoreText(s, 0);
+    if (score > 0) candidates.push({ text: s, topic: docTitle || 'Document', score });
+  });
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  if (candidates.length === 0) {
+    return {
+      answer: `I couldn't find an exact match for **"${question}"** inside **${docTitle || 'the uploaded material'}**.\n\n**Available topics in this file:** ${topics.join(', ')}.\nTry asking about one of those topics, or add a Gemini/OpenAI API key for broader answers.`,
+      source: 'Document Knowledge Extractor'
+    };
+  }
+
+  const topMatches = candidates.slice(0, 4);
+  const formattedAnswer = topMatches
+    .map(m => `• **(${m.topic})** ${m.text}`)
+    .join('\n');
+
+  return {
+    answer: `Based on **${docTitle || 'your study material'}**:\n\n${formattedAnswer}`,
+    source: 'Document Knowledge Extractor'
+  };
+}

@@ -17,34 +17,44 @@ import {
   Clock
 } from 'lucide-react';
 
+import { answerStudyQuestion } from '../services/aiGenerator';
+
 export default function GeminiChatView({ 
   document, 
-  questions = [], 
+  questions = [],
+  extractedTopics = [],
   onGenerate, 
   isGenerating, 
   onUploadClick,
-  docTitle
+  onOpenFlashcards,
+  docTitle,
+  apiKey,
+  openAiApiKey,
+  aiProvider,
+  deepModel
 }) {
   const [messages, setMessages] = useState([
     {
       id: 1,
       sender: 'gemini',
-      text: "Hello! I am **Gemini MCQ AI**. Upload your PPT or PDF presentation, or pick a sample deck below, and I'll generate high-caliber, university exam-level MCQs for you!",
+      text: "Hello! I am **MCQ Hub AI Tutor**. Upload a PDF or PPTX, then ask me any question about your notes (e.g., *\"Summarize key concepts\"*, *\"What is a cursor?\"*) or ask me to *\"Generate 10 MCQs\"*!",
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }
   ]);
   const [inputText, setInputText] = useState('');
   const [selectedAnswers, setSelectedAnswers] = useState({}); // { qId: optionIndex }
-  const [copiedId, setCopiedId] = useState(null);
+  const [isAnswering, setIsAnswering] = useState(false);
+  const lastSyncedQuestionsRef = useRef(null);
   const chatEndRef = useRef(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, questions, isGenerating]);
+  }, [messages, questions, isGenerating, isAnswering]);
 
-  // Sync generated questions into chat stream
+  // Sync generated questions into chat stream only when questions array actually changes
   useEffect(() => {
-    if (questions && questions.length > 0) {
+    if (questions && questions.length > 0 && lastSyncedQuestionsRef.current !== questions) {
+      lastSyncedQuestionsRef.current = questions;
       const geminiMsgId = Date.now();
       setMessages(prev => [
         ...prev,
@@ -57,28 +67,83 @@ export default function GeminiChatView({
         }
       ]);
     }
-  }, [questions]);
+  }, [questions, docTitle]);
 
-  const handleSendPrompt = (promptText = inputText) => {
-    if (!promptText.trim()) return;
+  const handleSendPrompt = async (promptText = inputText) => {
+    const trimmed = (promptText || '').trim();
+    if (!trimmed || isGenerating || isAnswering) return;
 
     const userMsg = {
       id: Date.now(),
       sender: 'user',
-      text: promptText,
+      text: trimmed,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
     setMessages(prev => [...prev, userMsg]);
     setInputText('');
 
-    // Trigger MCQ Generation
-    onGenerate({
-      questionCount: 10,
-      difficulty: 'Medium',
-      customPrompt: promptText,
-      selectedTopics: []
-    });
+    const lower = trimmed.toLowerCase();
+
+    // 1. Flashcards shortcut
+    if (/\bflashcard/i.test(lower)) {
+      if (!document?.content) {
+        setMessages(prev => [...prev, {
+          id: Date.now() + 1,
+          sender: 'gemini',
+          text: 'Please upload a PDF or PPTX document first so I can build flashcards from your material.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }]);
+        return;
+      }
+      if (onOpenFlashcards) onOpenFlashcards();
+      return;
+    }
+
+    // 2. Explicit MCQ / Quiz generation request
+    if (/\b(generate|create|make|give me)\b.*\b(mcq|mcqs|quiz|questions|test)\b/i.test(lower) || /\b(hard|medium|easy)\s+(exam\s+)?mcqs?\b/i.test(lower)) {
+      const countMatch = trimmed.match(/\b(\d{1,2})\b/);
+      const count = countMatch ? Math.min(30, Math.max(3, parseInt(countMatch[1], 10))) : 10;
+      const difficulty = /\bhard\b/i.test(lower) ? 'Hard' : /\beasy\b/i.test(lower) ? 'Easy' : 'Medium';
+
+      onGenerate({
+        questionCount: count,
+        difficulty,
+        customPrompt: trimmed,
+        selectedTopics: []
+      });
+      return;
+    }
+
+    // 3. Normal Q&A / Explanation / Summary request
+    setIsAnswering(true);
+    try {
+      const result = await answerStudyQuestion({
+        question: trimmed,
+        documentText: document?.content || '',
+        docTitle: docTitle || '',
+        apiKey,
+        openAiApiKey,
+        aiProvider,
+        deepModel
+      });
+
+      setMessages(prev => [...prev, {
+        id: Date.now() + 1,
+        sender: 'gemini',
+        text: result.answer,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }]);
+    } catch (err) {
+      setMessages(prev => [...prev, {
+        id: Date.now() + 1,
+        sender: 'gemini',
+        text: `Sorry, I ran into an error answering that: ${err.message}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }]);
+    } finally {
+      setIsAnswering(false);
+    }
   };
 
   const handleOptionSelect = (qId, optionIdx) => {
@@ -255,24 +320,24 @@ export default function GeminiChatView({
         ))}
 
         {/* Loading Spinner */}
-        {isGenerating && (
+        {(isGenerating || isAnswering) && (
           <div className="flex items-center gap-3 p-4 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-indigo-300 animate-pulse max-w-md">
             <div className="w-5 h-5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin shrink-0" />
-            <span>Gemini AI is analyzing presentation slides & generating MCQs...</span>
+            <span>{isGenerating ? 'Analyzing slides & generating MCQs...' : 'Searching your study material & preparing answer...'}</span>
           </div>
         )}
 
         <div ref={chatEndRef} />
       </div>
 
-      {/* Floating Gemini Prompt Suggestions */}
+      {/* Floating Prompt Suggestions */}
       <div className="px-6 py-2 bg-slate-900/60 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto text-xs">
         <span className="text-slate-400 font-bold text-[11px] shrink-0">Prompts:</span>
         {[
-          "⚡ Generate 10 Hard Exam MCQs",
-          "⚡ Create Code Output Questions",
-          "⚡ Test OSI Layer 4 Concept",
-          "⚡ Create 5 Quick Flashcards"
+          "⚡ Summarize key concepts",
+          extractedTopics[0] ? `⚡ Explain ${extractedTopics[0]}` : "⚡ List main topics",
+          "⚡ Generate 10 Medium MCQs",
+          "⚡ Open Flashcards"
         ].map((suggestion, idx) => (
           <button
             key={idx}
@@ -284,7 +349,7 @@ export default function GeminiChatView({
         ))}
       </div>
 
-      {/* Floating Gemini Bottom Input Bar */}
+      {/* Floating Bottom Input Bar */}
       <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center gap-3">
         <button
           onClick={onUploadClick}
@@ -299,13 +364,13 @@ export default function GeminiChatView({
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSendPrompt()}
-          placeholder="Ask Gemini AI to generate MCQs from your PPT..."
+          placeholder="Ask any question about your notes or say 'Generate 10 MCQs'..."
           className="flex-1 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-2xl px-4 py-3 text-xs text-white placeholder:text-slate-500 focus:outline-none"
         />
 
         <button
           onClick={() => handleSendPrompt()}
-          disabled={!inputText.trim() || isGenerating}
+          disabled={!inputText.trim() || isGenerating || isAnswering}
           className="p-3 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold transition-all shadow-md shadow-indigo-600/30 disabled:opacity-40"
         >
           <Send className="w-4 h-4" />

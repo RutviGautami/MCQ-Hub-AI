@@ -172,16 +172,6 @@ export default function ApiKeyModal({
                 placeholder="AIzaSy..."
                 className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 text-sm font-mono transition-all"
               />
-              <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1">
-                <a 
-                  href="https://aistudio.google.com/app/apikey" 
-                  target="_blank" 
-                  rel="noreferrer"
-                  className="text-indigo-600 font-bold hover:underline flex items-center gap-1"
-                >
-                  Get Free Gemini Key <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
             </div>
           )}
 
@@ -197,16 +187,6 @@ export default function ApiKeyModal({
                 placeholder="sk-proj-..."
                 className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 text-sm font-mono transition-all"
               />
-              <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1">
-                <a 
-                  href="https://platform.openai.com/api-keys" 
-                  target="_blank" 
-                  rel="noreferrer"
-                  className="text-indigo-600 font-bold hover:underline flex items-center gap-1"
-                >
-                  Get OpenAI Key <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
             </div>
           )}
 

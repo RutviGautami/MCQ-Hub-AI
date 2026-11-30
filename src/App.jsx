@@ -108,7 +108,7 @@ export default function App() {
   };
 
   // MCQ Generation Handler
-  const handleGenerateMCQs = async (settings) => {
+  const handleGenerateMCQs = async (settings, options = {}) => {
     if (!document || !document.content) {
       showToast('Please upload or select a document first.', 'error');
       return;
@@ -130,17 +130,17 @@ export default function App() {
 
       setQuestions(result.questions);
 
-
       if (result.engineNotice) {
         setGenerationEngineNotice(result.engineNotice);
       }
 
       showToast(`Generated ${result.questions.length} Exam MCQs via ${result.engine}!`, 'success');
-      
-      // Auto-navigate to Typeform-style Quiz Mode
-      setActiveTab('typeform');
-    } catch (err) {
 
+      // Auto-navigate to Typeform-style Quiz Mode unless staying in AI Chat
+      if (!options.stayInChat) {
+        setActiveTab('typeform');
+      }
+    } catch (err) {
       console.error('Generation Error:', err);
       showToast(`Generation failed: ${err.message}`, 'error');
     } finally {
@@ -223,10 +223,16 @@ export default function App() {
           <GeminiChatView
             document={document}
             questions={questions}
-            onGenerate={handleGenerateMCQs}
+            extractedTopics={extractedTopics}
+            onGenerate={(settings) => handleGenerateMCQs(settings, { stayInChat: true })}
             isGenerating={isGenerating}
             onUploadClick={() => setActiveTab('upload')}
+            onOpenFlashcards={() => setActiveTab('flashcards')}
             docTitle={document?.title}
+            apiKey={apiKey}
+            openAiApiKey={openAiApiKey}
+            aiProvider={aiProvider}
+            deepModel={deepModel}
           />
         )}
 

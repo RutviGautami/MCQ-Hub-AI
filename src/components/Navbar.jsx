@@ -179,10 +179,20 @@ export default function Navbar({
       </div>
 
       {/* Mobile Tab Bar */}
-      <div className="md:hidden flex items-center justify-around bg-slate-50 border-t border-slate-200 py-2 px-1">
+      <div className="md:hidden flex items-center justify-around bg-slate-50 border-t border-slate-200 py-2 px-1 overflow-x-auto">
+        <button
+          onClick={() => setActiveTab('gemini-chat')}
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
+            activeTab === 'gemini-chat' ? 'text-indigo-600' : 'text-slate-500'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          AI Chat
+        </button>
+
         <button
           onClick={() => setActiveTab('upload')}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold ${
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
             activeTab === 'upload' ? 'text-indigo-600' : 'text-slate-500'
           }`}
         >
@@ -191,9 +201,20 @@ export default function Navbar({
         </button>
 
         <button
+          onClick={() => setActiveTab('typeform')}
+          disabled={!hasGeneratedQuestions}
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
+            activeTab === 'typeform' ? 'text-indigo-600' : hasGeneratedQuestions ? 'text-slate-500' : 'text-slate-300'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          Quiz
+        </button>
+
+        <button
           onClick={() => setActiveTab('practice')}
           disabled={!hasGeneratedQuestions}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold ${
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
             activeTab === 'practice' ? 'text-indigo-600' : hasGeneratedQuestions ? 'text-slate-500' : 'text-slate-300'
           }`}
         >
@@ -204,7 +225,7 @@ export default function Navbar({
         <button
           onClick={() => setActiveTab('exam')}
           disabled={!hasGeneratedQuestions}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold ${
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
             activeTab === 'exam' ? 'text-indigo-600' : hasGeneratedQuestions ? 'text-slate-500' : 'text-slate-300'
           }`}
         >
@@ -215,7 +236,7 @@ export default function Navbar({
         <button
           onClick={() => setActiveTab('flashcards')}
           disabled={!hasDocument}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold ${
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
             activeTab === 'flashcards' ? 'text-indigo-600' : hasDocument ? 'text-slate-500' : 'text-slate-300'
           }`}
         >
@@ -225,7 +246,7 @@ export default function Navbar({
 
         <button
           onClick={() => setActiveTab('history')}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold ${
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold px-2 ${
             activeTab === 'history' ? 'text-indigo-600' : 'text-slate-500'
           }`}
         >
